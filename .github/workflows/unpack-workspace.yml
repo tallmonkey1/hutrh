@@ -1,0 +1,61 @@
+name: Unpack workspace ZIP
+
+on:
+  workflow_dispatch:
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Find workspace ZIP
+        id: findzip
+        run: |
+          ZIPFILE=$(ls workspace-*.zip 2>/dev/null || true)
+          if [ -z "$ZIPFILE" ]; then
+            echo "zip_missing=true" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          echo "zip=$ZIPFILE" >> $GITHUB_OUTPUT
+
+      - name: Extract ZIP
+        if: steps.findzip.outputs.zip != ''
+        run: |
+          set -euo pipefail
+          ZIPFILE=${{ steps.findzip.outputs.zip }}
+          mkdir -p tmp_unzip
+          unzip -q "$ZIPFILE" -d tmp_unzip
+          if [ -d tmp_unzip/repo ]; then
+            SRC=tmp_unzip/repo
+          else
+            SRC=tmp_unzip
+          fi
+          if [ -d "$SRC/.git" ]; then
+            rm -rf "$SRC/.git"
+          fi
+          shopt -s dotglob || true
+          rsync -av --exclude='*.zip' --exclude='.github/workflows/unpack-workspace.yml' --exclude='.git' "$SRC/" .
+
+      - name: Commit & push extracted files to branch
+        if: steps.findzip.outputs.zip != ''
+        env:
+          BRANCH_NAME: "unpack-workspace-$(date +%s)"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH_NAME"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Unpack workspace ZIP into repo (via workflow)"
+            git push -u origin "$BRANCH_NAME"
+            echo "Pushed extracted files to branch: $BRANCH_NAME"
+          fi
